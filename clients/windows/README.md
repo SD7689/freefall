@@ -67,11 +67,12 @@ has focus: Windows does not pass input meant for an elevated window to a
 non-elevated process's hooks. Click a normal window first, or close the
 terminal running `freefall-windows`. The client says so before the first frame.
 
-Drive mode needs a consent UI the headless binary does not have, so
-`freefall-windows` refuses `--mode drive` today (TODO in
-`clients/core/src/runner.rs`). The drive fixes above are tested with fakes on
-any OS and, on the Windows runner, by `tests/e2e_windows.rs`; none has run on
-a real desktop yet.
+This checkout adds experimental `--mode drive` with terminal consent: type
+`DRIVE` for each run. Neither `--yes` nor saved recipient consent grants
+control. Dry-run remains the default; risky-action confirmations remain
+denied. The existing native input, takeover, Esc-twice and release paths are
+used. This change has NOT been verified in a native desktop run. See
+the Windows `chatgpt:` limitation: this provider remains unavailable on Windows.
 
 The session sends `platform: "windows"` in `session.create`, so the brain plans
 ctrl shortcuts (`cmd` is the Windows key there), the safety gate confirms

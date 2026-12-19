@@ -36,6 +36,16 @@ pub struct Args {
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
+    parse_args_with_drive(args, false)
+}
+
+/// Windows has a terminal Drive consent step and native takeover hooks.
+/// Other clients retain their existing mode restrictions.
+pub fn parse_windows_args(args: &[String]) -> Result<Args, String> {
+    parse_args_with_drive(args, true)
+}
+
+fn parse_args_with_drive(args: &[String], allow_drive: bool) -> Result<Args, String> {
     let mut a = Args {
         brain: DEFAULT_BRAIN_URL.into(),
         text: None,
@@ -60,15 +70,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
-    // (2) the drive fixes from the #55 review have run on a real Windows
-    // desktop: held keys left out of the modifier guard and released on Esc
-    // twice, takeover, a cut-short SendInput and exit (plan::Held,
-    // Input::release_all, Client's Drop); takeover firing while a batch runs
-    // (Client::poll_user before every command); drive points and keys
-    // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
-    if a.mode == Mode::Drive {
+    if a.mode == Mode::Drive && !allow_drive {
         return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
     }
     // Background acts only on a bound app, and only --private binds one: a full
@@ -82,7 +84,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
+pub const USAGE: &str = "usage: [--fake] [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive (Windows only)] [--private NAME] [--seconds N] [--yes]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -215,6 +217,17 @@ pub fn run_with_output(
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
+    // Do not advertise Drive permission until the user has granted it.
+    // This runs before connecting, capturing or sending a task. Missing
+    // hooks (including --fake) fail closed; --yes cannot approve control.
+    if a.mode == Mode::Drive && a.text.is_some() {
+        hooks
+            .consent
+            .as_mut()
+            .ok_or("drive requires a terminal consent gate")?
+            .check_drive()?;
+        cfg.drive_consent = true;
+    }
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
@@ -258,6 +271,12 @@ pub fn run_with_output(
         let mut recipients = disclosure::recipients(&created, &disclosure::env_base_url);
         recipients.extend(disclosure::brain_recipient(&a.brain));
         gate.check(&recipients, &mut output)?;
+    }
+    // Consume the consent keystrokes while idle, rather than treating them
+    // as takeover of the first command. Esc twice still cancels the run.
+    c.poll_user()?;
+    if c.stopped() {
+        return Err("stopped before the first frame".into());
     }
     let sent = c.capture_once()?;
     for line in log_lines("capture", c.log.drain(..)) {
@@ -748,6 +767,33 @@ mod tests {
         check(&["stopped"], 2, Err("task stopped".into()), 1);
         check(&["active"], 1, Err(TASK_TIMEOUT.into()), 1);
         check(&["active", "done"], 2, Ok(()), 2);
+    }
+
+    #[test]
+    fn windows_drive_is_opt_in_and_other_clients_stay_restricted() {
+        assert_eq!(parse_windows_args(&[]).unwrap().mode, Mode::DryRun);
+        assert_eq!(parse_windows_args(&s(&["--mode", "drive"])).unwrap().mode, Mode::Drive);
+        assert!(parse_args(&s(&["--mode", "drive"])).is_err());
+        assert!(parse_windows_args(&s(&["--mode", "background"])).is_err());
+    }
+
+    #[test]
+    fn drive_without_consent_never_connects_or_captures() {
+        let mut a = parse_windows_args(&s(&["--mode", "drive", "--text", "type hello", "--yes"])).unwrap();
+        a.brain = "not a websocket URL".into();
+        let (backends, h) = fakes::backends(None);
+        let err = run_with_output("freefall-windows/0.3", &a, backends, RunHooks::fake(), |_| {}).unwrap_err();
+        assert_eq!(err, "drive requires a terminal consent gate");
+        assert_eq!(*h.grabs.borrow(), 0);
+
+        let (backends, h) = fakes::backends(None);
+        let hooks = RunHooks {
+            consent: Some(consent::Gate::new(None, true, Box::new(|_| None))),
+            ..RunHooks::fake()
+        };
+        let err = run_with_output("freefall-windows/0.3", &a, backends, hooks, |_| {}).unwrap_err();
+        assert!(err.starts_with("drive cancelled"));
+        assert_eq!(*h.grabs.borrow(), 0);
     }
 
     #[test]

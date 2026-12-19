@@ -61,7 +61,7 @@ pub fn disclosure(a: &Args) -> String {
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let a = match runner::parse_args(&args) {
+    let a = match runner::parse_windows_args(&args) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{e}");

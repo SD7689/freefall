@@ -40,6 +40,11 @@ struct Stored {
 }
 
 impl Gate {
+    /// Never cached and never implied by --yes (which accepts recipients only).
+    pub fn check_drive(&mut self) -> Result<(), String> {
+        crate::drive_consent::request(&mut *self.ask)
+    }
+
     pub fn new(path: Option<PathBuf>, yes: bool, ask: Ask) -> Self {
         Gate {
             path,
@@ -216,6 +221,19 @@ mod tests {
             answers.pop().flatten()
         });
         (Gate::new(Some(path.to_path_buf()), yes, ask), asked)
+    }
+
+    #[test]
+    fn yes_and_saved_recipients_do_not_grant_drive() {
+        let d = dir("drive");
+        let path = d.join(FILE);
+        let (mut g, asked) = gate(&path, true, &[None, Some("DRIVE"), Some("")]);
+        g.check(&names(&["OpenAI"]), &mut |_| {}).unwrap();
+        assert!(g.check_drive().is_err());
+        assert!(g.check_drive().is_ok());
+        assert!(g.check_drive().is_err());
+        assert_eq!(asked.borrow().len(), 3);
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
