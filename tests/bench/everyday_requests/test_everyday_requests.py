@@ -115,12 +115,17 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
                 nonlocal state
                 while s.job is None:
                     await asyncio.sleep(0.01)
+                draining = False
                 while True:
                     try:
-                        raw = await asyncio.wait_for(ws.recv(), 0.05)
+                        raw = await asyncio.wait_for(ws.recv(), 0.2 if draining else 0.05)
                     except TimeoutError:
                         if s.job.done():
-                            return
+                            # Wait briefly for the final task.updated emitted right before s.job
+                            # returns when the 50 ms poll times out while the frame is in flight.
+                            if draining or state in ("done", "stopped"):
+                                return
+                            draining = True
                         continue
                     if isinstance(raw, bytes):
                         continue
@@ -135,6 +140,8 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
                         await _send(ws, "confirm.reply", confirm_id=data["confirm_id"], approved=True)
                     elif event["type"] == "task.updated" and data.get("title") == case.text:
                         state = data.get("state", state)
+                        if draining and state in ("done", "stopped"):
+                            return
                     elif event["type"] == "computer.commands":
                         for c in data["cmds"]:
                             ok, error, observed = mac.run(c["line"])

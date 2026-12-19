@@ -201,7 +201,7 @@ class WindowsBackend:
         array = (INPUT * len(inputs))(*inputs)
         sent = self._user32.SendInput(len(inputs), array, ctypes.sizeof(INPUT))
         if sent != len(inputs):
-            err = ctypes.get_last_error()
+            err = ctypes.get_last_error() if hasattr(ctypes, "get_last_error") else 0
             raise OSError(
                 err or 1,
                 f"SendInput failed ({sent}/{len(inputs)} events); the target window may be elevated (UIPI)",
